@@ -22,7 +22,7 @@
 
 ```bash
 cd extensions
-git clone https://github.com/MochizukiM/Styles-Editor
+git clone https://github.com/MochizukiM/Styles-Editor-Neo
 ```
 
 重启 WebUI。无额外依赖（`pandas` / `fastapi` / `gradio` 均为 WebUI 自带）。

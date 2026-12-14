@@ -1,0 +1,70 @@
+Styles-Editor (Forge Neo port, Simplified Chinese localization)
+Copyright 2026 MochizukiM
+
+This distribution is a derivative work of:
+
+    Styles-Editor
+    Copyright chrisgoringe
+    https://github.com/chrisgoringe/Styles-Editor
+    Licensed under the Apache License, Version 2.0
+
+A copy of the Apache License 2.0 is included in the LICENSE file at the root
+of this repository. That file is reproduced verbatim from the original
+project, including its unfilled copyright placeholder.
+
+--------------------------------------------------------------------------------
+STATEMENT OF CHANGES  (Apache License 2.0, Section 4(b))
+--------------------------------------------------------------------------------
+
+This repository is a port of the original extension to Forge Neo /
+sd-webui-forge-classic (Gradio 4). It is NOT the original extension, and it
+is not endorsed by, affiliated with, or supported by the original author.
+
+Files removed:
+
+    scripts/main.py
+    scripts/shared.py
+    scripts/filemanager.py
+    scripts/background.py
+    scripts/additionals.py
+    scripts/install.py
+    additional_style_files.md
+    changes.md
+    todo.md
+
+Files added:
+
+    scripts/style_editor.py   (new single-module implementation)
+    NOTICE                    (this file)
+
+Files rewritten:
+
+    javascript/main.js
+    readme.md
+
+The removed scripts were not patched: the original implementation cannot run
+on the target platform (its two blocking defects are a `--styles-file` that
+became a list, and Gradio 3 APIs that no longer exist in Gradio 4). Their
+functionality was reimplemented from scratch in scripts/style_editor.py.
+Every source file carries a header notice stating that it was changed.
+
+Behavioural changes relative to upstream:
+
+  - Single-file editing mode: one styles CSV is loaded at a time, selected
+    from a dropdown, instead of merging all style files into one table.
+  - Simplified Chinese user interface (on-disk CSV format is unchanged).
+  - Filtering is performed server-side, because Gradio 4 tables are
+    virtualised and only render the visible rows.
+  - Row delete/duplicate go through the extension's own HTTP queue instead
+    of depending on Gradio's internal table markup.
+  - The cross-file "move" operation and the `file` column were removed.
+  - Backup encryption (pyAesCrypt) was removed; backups are plain CSV.
+
+--------------------------------------------------------------------------------
+TRADEMARKS
+--------------------------------------------------------------------------------
+
+The Apache License 2.0 does not grant permission to use the trade names,
+trademarks, service marks, or product names of the Licensor, except as
+required for reasonable and customary use in describing the origin of the
+work.

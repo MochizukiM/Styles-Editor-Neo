@@ -1,188 +1,235 @@
-function api_post(path, payload, callback) {
-    var xhr = new XMLHttpRequest();
-    xhr.open("POST", path, true);
-    xhr.onload = function() { callback(JSON.parse(xhr.responseText)); };
-    xhr.setRequestHeader("Content-type", "application/json");
-    xhr.send(JSON.stringify(payload));
-}
+/*
+ * Copyright 2026 MochizukiM
+ *
+ * 本文件是 chrisgoringe/Styles-Editor 的衍生作品（derivative work）：
+ *   https://github.com/chrisgoringe/Styles-Editor
+ * 原作品以 Apache License 2.0 授权。本文件已重写，改动说明见 NOTICE。
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
-function when_loaded() {
-    api_post("/style-editor/check-api/", {}, function(x) { console.log( "Style Editor Check API", x['value'] )});
-    globalThis.selectedRows = [];
-    grid = document.getElementById('style_editor_grid');
-    grid.addEventListener('keydown', function(event){
-        // if a key is pressed in a TD which has an INPUT child, or an INPUT, this is typing in a cell, allow it
-        if (event.target.tagName === 'TD' && event.target.querySelector("input")) { return; }
-        if (event.target.tagName === 'INPUT') { return; }
-        
-        if (event.ctrlKey === true || event.metaKey === true) {
-            event.stopImmediatePropagation();
-            span = event.target.querySelector("span");
-            if (event.key === 'c') {
-                navigator.clipboard.writeText(span.textContent);
-            }
-            if (event.key === 'x') {
-                navigator.clipboard.writeText(span.textContent);
-                update(event.target, "");
-            }
-            if (event.key === 'v') {
-                navigator.clipboard.readText().then((clipText) => (update(event.target,clipText)));
-            }
-        }
+/*
+ * 样式编辑器 Neo —— 前端辅助脚本
+ *
+ * Gradio 4 的数据表格是虚拟滚动的（只有可见行存在于 DOM 里），筛选又放在
+ * 服务端做，所以这个文件只负责两件事：行选中，以及键盘快捷键。
+ *
+ * 所有修改都先 POST 到扩展自己的 FastAPI 接口，再点一下隐藏的“应用”按钮
+ * 让界面刷新，因此除了读取需要的单元格文本之外，完全不依赖 Gradio 表格
+ * 的内部结构。
+ *
+ * 单选编辑模式：表格里只有当前选中的那个样式文件，所以行标识只需要“名称”。
+ */
+(() => {
+    "use strict";
 
-        // if M is pressed, move the selected styles
-        if (event.key === "m" && globalThis.selectedRows.length > 0) {
-            new_prefix = prompt("Move to style file:", "");
-            if (new_prefix != null) { 
-                globalThis.selectedRows.forEach( function(row) { 
-                    api_post("/style-editor/move-style", 
-                            {"style":{"value":row_style_name(row)}, "new_prefix":{"value":new_prefix}}, 
-                            function(x){} );    
-                });
-                document.getElementById("style_editor_handle_api").click();
-                unselect_rows();
-            }
-        }
+    const API = "styles-editor-neo";
+    const GRID_ID = "style_editor_grid";
+    const HANDLE_ID = "style_editor_handle_api";
+    // 列顺序：排序, 名称, 正向提示词, 负向提示词, 备注
+    const NAME_COL = 1;
 
-        // if D is pressed, duplicate the selected styles
-        if (event.key === "d" && globalThis.selectedRows.length > 0) {
-            globalThis.selectedRows.forEach( function(row) { 
-                api_post("/style-editor/duplicate-style", 
-                        {"value":row_style_name(row)},
-                        function(x){} );    
-            });
-            document.getElementById("style_editor_handle_api").click();
-            unselect_rows();
-        }
+    const SELECTED_BG = "rgba(255, 136, 68, 0.35)";
 
-        // if backspace or delete are pressed, delete selected rows
-        if (event.key === "Backspace" || event.key === "Delete") { 
-            if (globalThis.selectedRows.length > 0) {
-                globalThis.selectedRows.forEach( function(row) { 
-                    api_post("/style-editor/delete-style", 
-                            {"value":row_style_name(row)}, 
-                            function(x){} );    
-                });
-                document.getElementById("style_editor_handle_api").click();
-            } else {
-                update(event.target,"");
-            }
-            globalThis.selectedRows = [];
-        } 
+    let selected = [];
 
-        // if we get to here, stop the keypress from propogating
-        event.stopImmediatePropagation(); 
-    }, { capture: true });
+    /* ------------------------------------------------------------------ */
+    /* 基础工具                                                            */
+    /* ------------------------------------------------------------------ */
+    function apiBase() {
+        const path = window.location.pathname || "/";
+        const dir = path.endsWith("/") ? path : path.replace(/[^/]*$/, "");
+        return dir + API;
+    }
 
-    grid.addEventListener('contextmenu', function(event){
-        if(event.shiftKey) { return; }
-        row = event.target.closest("tr");
-        if (row) { select_row(row); event.stopImmediatePropagation(); event.preventDefault(); }  
-    }, { capture: true });
+    function post(op, payload) {
+        return fetch(apiBase() + "/op", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Object.assign({ op: op }, payload || {})),
+        }).catch((err) => console.error("[样式编辑器]", err));
+    }
 
-    grid.addEventListener('click', function(event){
-        if (event.ctrlKey || event.metaKey) {
-            row = event.target.closest("tr");
-            if (row) { select_row(row); event.stopImmediatePropagation(); event.preventDefault(); }      
+    function grid() {
+        return document.getElementById(GRID_ID);
+    }
+
+    function cells(tr) {
+        return tr ? tr.querySelectorAll("td") : [];
+    }
+
+    function cellText(td) {
+        if (!td) return "";
+        const editor = td.querySelector("input, textarea");
+        const raw = editor ? editor.value : td.innerText || td.textContent || "";
+        return raw.replace(/\s+/g, " ").trim();
+    }
+
+    function rowRef(tr) {
+        return { name: cellText(cells(tr)[NAME_COL]) };
+    }
+
+    function clickHandle() {
+        const btn = document.getElementById(HANDLE_ID);
+        if (btn) {
+            btn.click();
         } else {
-            unselect_rows();
+            console.warn("[样式编辑器] 找不到桥接按钮");
         }
-    }, { capture: true });
-}
+    }
 
-function row_style_name(row) {
-    return row.querySelectorAll("td")[1].querySelector("span").textContent;
-}
-
-function select_row(row) {
-    globalThis.selectedRows.push(row);
-    row.style.backgroundColor = "#840";
-}
-
-function unselect_rows() {
-    globalThis.selectedRows.forEach( function(row){ row.style.backgroundColor = '';  })
-    globalThis.selectedRows = []
-}
-
-function press_refresh_button(tab) {
-    b = document.getElementById("refresh_txt2img_styles");
-    if (b) {b.click()}
-    b = document.getElementById("refresh_img2img_styles");
-    if (b) {b.click()}
-}
-
-function update(target, text) { 
-    // Update the cell in such a way as to get the backend to notice...
-    // - generate a double click on the original target
-    // - wait 10ms to make sure it has happened, then:
-    //   - paste the text into the input that has been created
-    //   - send a 'return' keydown event through the input
-    const dblclk = new MouseEvent("dblclick", {"bubbles":true, "cancelable":true});
-    target.dispatchEvent(dblclk);
-    setTimeout( function() {
-        const the_input = target.querySelector('input');
-        the_input.value = text;
-        const rtrn = new KeyboardEvent( "keydown", {
-            'key': 'Enter', 'target': the_input,
-            'view': window, 'bubbles': true, 'cancelable': true            
+    function clearSelection() {
+        selected.forEach((tr) => {
+            tr.style.backgroundColor = "";
         });
-        the_input.dispatchEvent(rtrn);
-    }, 10);
-}
+        selected = [];
+    }
 
-function encryption_change(value) {
-    accordian_style = document.getElementById('style_editor_encryption_accordian').style;
-    if (value) {
-        accordian_style.color = "#f88";
-    } else {
-        accordian_style.color = "white";
+    function selectRow(tr) {
+        if (!tr || selected.includes(tr)) return;
+        selected.push(tr);
+        tr.style.backgroundColor = SELECTED_BG;
     }
-    return value
-}
 
-function filter_style_list(filter_text, type) {
-    if (type=="regex") { 
-        filter = document.getElementById('style_editor_filter').firstElementChild.lastElementChild;
-        try {
-            re = new RegExp(filter_text);
-            filter.style.color="white";
-        } 
-        catch (error) { 
-            re = new RegExp();
-            filter.style.color="red";
-        } 
+    function isEditing(target) {
+        if (!target) return false;
+        const tag = target.tagName;
+        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
     }
-    accordian_style = document.getElementById('style_editor_filter_accordian').style;
-    if (filter_text==="") {
-        accordian_style.color = "white";
-    } else {
-        accordian_style.color = "#f88";
+
+    /* ------------------------------------------------------------------ */
+    /* 操作                                                                */
+    /* ------------------------------------------------------------------ */
+    function run(op, value) {
+        const rows = selected.map(rowRef).filter((r) => r.name);
+        if (!rows.length) return;
+        clearSelection();
+        post(op, { rows: rows, value: value || "" }).then(clickHandle);
     }
-    rows = document.getElementById('style_editor_grid').querySelectorAll("tr");
-    header = true;
-    for (row of rows) {
-        vis = false;
-        for (cell of row.querySelectorAll("span")) {
-            if ( (type=="Exact match" && cell.textContent.includes(filter_text)) ||
-                 (type=="Case insensitive" && cell.textContent.toLowerCase().includes(filter_text.toLowerCase())) ||
-                 (type=="regex" && cell.textContent.match(re)) )
-                { vis = true; };
+
+    function seDelete() {
+        if (!selected.length) return;
+        const names = selected.map(rowRef).filter((r) => r.name).map((r) => r.name);
+        if (!names.length) return;
+        const preview = names.slice(0, 5).join("、") + (names.length > 5 ? " 等" : "");
+        if (!confirm("确定删除 " + names.length + " 个样式吗？\n\n" + preview)) return;
+        run("delete");
+    }
+
+    function seDuplicate() {
+        run("duplicate");
+    }
+
+    function seRefreshStyles() {
+        ["refresh_txt2img_styles", "refresh_img2img_styles"].forEach((id) => {
+            const btn = document.getElementById(id);
+            if (btn) btn.click();
+        });
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* 事件绑定                                                            */
+    /* ------------------------------------------------------------------ */
+    function seInit() {
+        if (!document.getElementById("se-style-rules")) {
+            const style = document.createElement("style");
+            style.id = "se-style-rules";
+            style.textContent =
+                ".se-bridge{display:none !important;}" +
+                `#${GRID_ID} tbody td{user-select:text;}`;
+            document.head.appendChild(style);
         }
-        if (vis || header) { row.style.display = '' } else { row.style.display='none' }
-        header = false;
-    }
-    return [filter_text, type]
-}
 
-function style_file_selection_change(x,y) {
-    if (x==='--Create New--') {
-        return [new_style_file_dialog(''),'']
-    }
-    return [x,'']
-}
+        const g = grid();
+        if (!g || g.dataset.seReady === "1") return;
+        g.dataset.seReady = "1";
 
-function new_style_file_dialog(x) {
-    let filename = prompt("New style filename", "");
-    if (filename == null) { filename = "" }
-    return filename;
-}
+        g.addEventListener(
+            "keydown",
+            (event) => {
+                if (isEditing(event.target)) return;
+                const cell = event.target.closest ? event.target.closest("td") : null;
+                if (cell && cell.querySelector("input, textarea")) return;
+
+                if (event.ctrlKey || event.metaKey) {
+                    if (event.key === "c" && cell) {
+                        navigator.clipboard.writeText(cellText(cell)).catch(() => {});
+                        event.stopImmediatePropagation();
+                        event.preventDefault();
+                    }
+                    return;
+                }
+
+                if (event.key === "Delete" || event.key === "Backspace") {
+                    if (selected.length) {
+                        seDelete();
+                        event.stopImmediatePropagation();
+                        event.preventDefault();
+                    }
+                    return;
+                }
+                if (event.key === "d" && selected.length) {
+                    seDuplicate();
+                    event.stopImmediatePropagation();
+                    event.preventDefault();
+                }
+            },
+            true
+        );
+
+        // 右键选中一行（不弹浏览器菜单），Shift + 右键则保留原生菜单
+        g.addEventListener(
+            "contextmenu",
+            (event) => {
+                if (event.shiftKey) return;
+                const tr = event.target.closest ? event.target.closest("tr") : null;
+                if (!tr) return;
+                selectRow(tr);
+                event.stopImmediatePropagation();
+                event.preventDefault();
+            },
+            true
+        );
+
+        // Ctrl / ⌘ + 左键追加选中，普通左键清空选中
+        g.addEventListener(
+            "click",
+            (event) => {
+                const tr = event.target.closest ? event.target.closest("tr") : null;
+                if (!tr) return;
+                if (event.ctrlKey || event.metaKey) {
+                    selectRow(tr);
+                    event.stopImmediatePropagation();
+                    event.preventDefault();
+                } else {
+                    clearSelection();
+                }
+            },
+            true
+        );
+    }
+
+    window.seInit = seInit;
+    window.seDelete = seDelete;
+    window.seDuplicate = seDuplicate;
+    window.seRefreshStyles = seRefreshStyles;
+
+    // 表格在页面加载之后才渲染，所以短暂轮询等它出现；出现后即停止，
+    // 之后的重新绑定由 seInit 自身的 seReady 标记兜住。
+    let attempts = 0;
+    const timer = setInterval(() => {
+        attempts += 1;
+        seInit();
+        if (document.getElementById(GRID_ID) || attempts > 40) clearInterval(timer);
+    }, 500);
+})();

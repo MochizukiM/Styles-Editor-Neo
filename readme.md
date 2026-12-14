@@ -1,73 +1,78 @@
-# Style Editor
+# Style Editor Neo
 
-*Note that due to me moving across to ComfyUI this repository is no longer being maintained*
+把 [chrisgoringe/Styles-Editor](https://github.com/chrisgoringe/Styles-Editor)（原作者已停止维护）
+移植到 **Forge Neo / sd-webui-forge-classic**（Gradio 4，多 styles 文件）的简体中文版。
 
-An extension for Automatic1111 to add a Style Editor, which allows you to view and edit saved styles in a spreadsheet-like format. 
+*An unofficial Simplified-Chinese port of Styles-Editor for Forge Neo (Gradio 4). Not affiliated with the original author.*
 
-See also:
-- [Recent Changes](./changes.md "Recent Changes")
-- [To Do](/todo.md "To Do")
-- [Additional Style Files](/additional_style_files.md "Working with additional style files")
+## 主要差异
 
-## Installation
+| | 原版 | 本版 |
+| --- | --- | --- |
+| 平台 | A1111 + Gradio 3 | Forge Neo + Gradio 4 |
+| 界面 | 英文 | 简体中文 |
+| 编辑范围 | 所有 styles 混在一张表 | **一次编辑一个文件**，下拉框切换 |
+| 多文件 | 靠文件名前缀 hack | 原生识别 `--styles-file`（含通配符） |
+| 筛选 | 浏览器端隐藏行 | 服务端筛选（Gradio 4 表格是虚拟滚动的） |
+| 备份加密 | pyAesCrypt | 已移除，备份即普通 CSV |
 
-In Automatic1111 you can add this extension through the extensions index.
+备份、备注、查找替换、自动排序、重名自动补 `x` 都保留。
 
-Alternatively, paste the url `https://github.com/chrisgoringe/Styles-Editor` into the manual install URL box.
+## 安装
 
-Or clone the repository into your extensions folder.
+```bash
+cd extensions
+git clone https://github.com/MochizukiM/Styles-Editor
+```
 
-## Gradio
-This extension requires `gradio 3.30` or above. Automatic1111 moved to this on May 19th 2023, so if you have updated since then you'll be fine.
+重启 WebUI。无额外依赖（`pandas` / `fastapi` / `gradio` 均为 WebUI 自带）。
 
-If you get an error `AttributeError: 'Dataframe' object has no attribute 'input'`, then you are probably still running `gradio 3.29`. Check before raising an issue!
+## 多文件
 
-## Basic Usage
+Forge Neo 的 `--styles-file` 可写多次，也支持通配符：
 
-### Edit styles
-Double-click in any of the boxes to get an edit cursor within the box.
+```
+--styles-file=".\styles\styles*.csv"
+```
 
-### Search and replace
-Enter a search term and a replace term and press the button...
+匹配到的文件都会出现在「编辑文件」下拉框里。新建的文件若不匹配该通配符，
+面板会提示应该怎么改参数。
 
-### Cut, copy, paste
-Click on a cell to select it, then use Ctrl-X, C and V.
+## 表格列
 
-### Delete styles
-Right-click on a style to select that row. Then hit `backspace` or `delete`. You can select multiple rows by ctrl-clicking.
+| 列 | 说明 |
+| --- | --- |
+| 排序 | 显示顺序。勾选「自动排序」后改数字会重排；保存按当前顺序写回。 |
+| 名称 | 样式名。同一文件内重名自动补 `x`。 |
+| 正向 / 负向提示词 | 对应 CSV 的 `prompt` / `negative_prompt`。 |
+| 备注 | 存在插件目录 `notes.json`，**不写入 CSV**。 |
 
-### Add styles
-Use the `New row` button, and then edit the boxes as you need. Or select a row and press `D` to duplicate it.
-Note that if you have a filter applied the new row probably won't appear because it is empty, so best not to do that.
+双击单元格编辑，改完立即写盘，旧版本存为 `<文件名>.bak`（内容没变则不写盘）。
 
-### Duplicate style names
-The editor will not allow styles to have the same name, so one or more 'x's will be appended to any duplicates.
+## 操作
 
-### Save styles
-Styles are saved automatically. 
+- **选中行**：右键，或 `Ctrl` / `⌘` + 左键（整行变橙）
+- `Delete` / `Backspace` 删除选中，`D` 复制选中，`Ctrl` / `⌘` + `C` 复制单元格文本
+- 工具栏另有「删除选中」「复制选中」「重新载入」
 
-### Filter view
-Type into the filter text box to only show rows matching the text string. Matches from any of the columns. Filter can be set to Exact match, case insensitive, or regex.
-If filtering by regex, if an invalid regex is entered it will be highlighted in red.
+筛选在服务端完成，整个文件都参与匹配；筛选状态下编辑不会丢行。
 
-### Sorting
-The `sort` column is automatically generated whenever you save or load. If you select `autosort` (under `Advanced`) the table will automatically sort whenever you change any `sort` value (as long as every `sort` value is numeric). 
+备份：有改动时每 10 分钟一次，保留最近 60 份，存于插件目录 `backups/`。
 
-### Notes 
-You can put whatever you want in the notes column. 
+## 已知限制
 
-### Encryption
-Check the `Use encryption` box and all (subsequent) backups will be encrypted using the key you specify.
-Encryption is done using [pyAesCrypt](https://pypi.org/project/pyAesCrypt/).
+- 单元格里的换行会原样显示；编辑时无法输入换行。
+- 表格虚拟滚动，选中高亮滚出视野后会丢失，选完即操作。
+- 单选模式无法跨文件移动样式，需切到目标文件再新建。
+- 跨文件重名不做处理（Forge 加载时后者覆盖前者）。
 
-### Backups
-The master style file is backed up every ten minutes (if changes have been made), with the most recent 24 backups retained. Backups are stored in `extensions/Styles-Editor/backups`.
+## 许可与声明
 
-To restore a backup, drag and drop the backup style file into the `restore from backup` box, or select one of the backups from the dropdown (the names are date_time in format `YYMMDD_HHMM`). If it is encrypted (`.aes`) then the encryption key in the `Encryption` section is used to decrypt.
+原作品 **Apache License 2.0**，本仓库为衍生作品，协议不变，全文见 [LICENSE](./LICENSE)。
 
-To download a backup, select it from the dropdown then click the `download` link that appears in the upload/download box.
+改动说明（删除/新增/重写了哪些文件、行为上有哪些差异）见 [NOTICE](./NOTICE)。
+本项目与原作者无关，未获其背书。
 
-### Stargazers
-Thanks to those who've starred this - knowing people value the extension makes it worth working on.
-- 20 on 21 June 2023
-- 31 on 6 July 2023
+> 原仓库的 LICENSE 中版权人一栏仍是未填写的占位符（`Copyright [yyyy] [name of copyright owner]`），
+> 本仓库按原样保留，未作改动。原仓库地址与作者为
+> [chrisgoringe/Styles-Editor](https://github.com/chrisgoringe/Styles-Editor)。
